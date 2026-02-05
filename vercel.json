@@ -1,0 +1,24 @@
+{
+    "rewrites": [
+        {
+            "source": "/s/:code",
+            "destination": "/api/redirect?code=:code"
+        },
+        {
+            "source": "/api/steck/:path*",
+            "destination": "https://loja.steck.com.br/:path*"
+        },
+        {
+            "source": "/api/andra/:path*",
+            "destination": "https://www.andra.com.br/:path*"
+        },
+        {
+            "source": "/api/santil/:path*",
+            "destination": "https://www.santil.com.br/:path*"
+        },
+        {
+            "source": "/(.*)",
+            "destination": "/index.html"
+        }
+    ]
+}
