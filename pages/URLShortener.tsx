@@ -67,24 +67,6 @@ const URLShortener: React.FC = () => {
             setIsCreating(true);
             const shortCode = customCode || generateShortCode();
 
-            // Verificar se o código já existe
-            const { data: existing, error: checkError } = await supabase
-                .from('short_urls')
-                .select('short_code')
-                .eq('short_code', shortCode)
-                .maybeSingle();
-
-            if (checkError && checkError.code !== 'PGRST116') {
-                console.error('Erro ao verificar código:', checkError);
-                throw new Error(`Erro ao verificar código: ${checkError.message}`);
-            }
-
-            if (existing) {
-                alert('Este código já está em uso. Tente outro.');
-                setIsCreating(false);
-                return;
-            }
-
             const { data: userData, error: userError } = await supabase.auth.getUser();
 
             if (userError) {
@@ -109,6 +91,21 @@ const URLShortener: React.FC = () => {
 
             if (error) {
                 console.error('Erro detalhado:', error);
+
+                // Se for erro de código duplicado, gerar um novo
+                if (error.code === '23505') {
+                    if (customCode) {
+                        alert('Este código já está em uso. Tente outro código personalizado.');
+                    } else {
+                        // Se foi gerado automaticamente, tenta novamente com novo código
+                        console.log('Código duplicado, gerando novo...');
+                        setIsCreating(false);
+                        return handleCreateURL(); // Recursão para tentar novamente
+                    }
+                    setIsCreating(false);
+                    return;
+                }
+
                 throw error;
             }
 
@@ -130,8 +127,6 @@ const URLShortener: React.FC = () => {
 
             if (error.code === '42P01') {
                 errorMessage = 'Tabela não encontrada. Execute a migração SQL primeiro.';
-            } else if (error.code === '23505') {
-                errorMessage = 'Este código já está em uso.';
             } else if (error.message) {
                 errorMessage = `Erro: ${error.message}`;
             }
