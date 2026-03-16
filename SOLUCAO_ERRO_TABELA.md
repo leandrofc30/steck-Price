@@ -52,8 +52,8 @@ Se retornar uma linha com `short_urls`, está tudo certo! ✅
 Confirme que o arquivo `.env.local` tem:
 
 ```env
-VITE_SUPABASE_URL=https://uieqmiswhyfzvtrpdqfe.supabase.co
-VITE_SUPABASE_ANON_KEY=sua-chave-aqui
+VITE_SUPABASE_URL=https://hryrjxzakfqouwxthntq.supabase.co
+VITE_SUPABASE_ANON_KEY=sb_publishable_xN0JZG6U0gK8l1JVbAqgCQ_dz6rFVKM
 ```
 
 ### Limpe o Cache

@@ -1,26 +1,23 @@
 import React, { useState, useEffect } from 'react';
 import Login from './pages/Login';
-import Dashboard from './pages/Dashboard';
-import MasterData from './pages/MasterData';
 import Competitors from './pages/Competitors';
-import Tasks from './pages/Tasks';
 import Users from './pages/Users';
 import Settings from './pages/Settings';
-import CreateTask from './pages/CreateTask';
-import Drive from './pages/Drive';
-import URLShortener from './pages/URLShortener';
-import { Page, Task, Role } from './types';
-import { mockTasks, defaultPermissions } from './services/dataService';
+import { Page, Role } from './types';
+import { defaultPermissions } from './services/dataService';
 
 import { useAuth } from './contexts/AuthContext';
+import { useWorkspace } from './contexts/WorkspaceContext';
 import Register from './pages/Register';
 
 const App: React.FC = () => {
   const { user: authUser, signOut } = useAuth();
-  const [currentPage, setCurrentPage] = useState<Page>(Page.DASHBOARD); // Default to dashboard, login check handles redirect
+  const { workspaces, currentWorkspace, setCurrentWorkspace } = useWorkspace();
+  const [currentPage, setCurrentPage] = useState<Page>(Page.COMPETITORS); // Default to Competitors
+  const [isWorkspaceDropdownOpen, setIsWorkspaceDropdownOpen] = useState(false);
   const [currentUser, setCurrentUser] = useState<{ name: string, role: Role } | null>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [tasks, setTasks] = useState<Task[]>(mockTasks);
+
   const [showRegister, setShowRegister] = useState(false);
 
   // Theme State
@@ -66,12 +63,26 @@ const App: React.FC = () => {
 
   // Sync Real Auth with App State
   useEffect(() => {
+    // FORCE CLEANUP: Verifica se está rodando no novo Supabase
+    const SUPABASE_CHECK_KEY = 'supabase_version_check_v2';
+    const NEW_SUPABASE_URL = 'https://hryrjxzakfqouwxthntq.supabase.co';
+    
+    const lastCheck = localStorage.getItem(SUPABASE_CHECK_KEY);
+    
+    if (lastCheck !== NEW_SUPABASE_URL) {
+      console.warn('Detectada versão antiga de configuração. Limpando dados...');
+      localStorage.clear(); // Limpa tudo para garantir
+      localStorage.setItem(SUPABASE_CHECK_KEY, NEW_SUPABASE_URL);
+      window.location.reload();
+      return;
+    }
+
     if (authUser) {
       setCurrentUser({
         name: authUser.name || 'Usuário',
         role: authUser.role
       });
-      setCurrentPage(Page.DASHBOARD);
+      setCurrentPage(Page.COMPETITORS);
     }
   }, [authUser]);
 
@@ -81,22 +92,13 @@ const App: React.FC = () => {
       name: role === Role.SUPER_ADMIN ? 'Roberto Silva' : role === Role.ADMIN ? 'Carlos Admin' : 'Usuário Steck',
       role: role
     });
-    setCurrentPage(Page.DASHBOARD);
+    setCurrentPage(Page.COMPETITORS);
   };
 
   const handleLogout = async () => {
     await signOut(); // Clear Real Auth
     setCurrentUser(null); // Clear Simulation Auth
     setCurrentPage(Page.LOGIN);
-  };
-
-  const handleAddTask = (newTask: Task) => {
-    setTasks(prev => [newTask, ...prev]);
-    setCurrentPage(Page.TASKS);
-  };
-
-  const handleUpdateTasks = (updatedTasks: Task[]) => {
-    setTasks(updatedTasks);
   };
 
   // RBAC Check function
@@ -148,54 +150,6 @@ const App: React.FC = () => {
         </div>
 
         <nav className="flex-1 px-4 space-y-1 overflow-y-auto">
-          {hasAccess(Page.DASHBOARD) && (
-            <button
-              onClick={() => setCurrentPage(Page.DASHBOARD)}
-              className={`relative flex w-full items-center gap-3.5 px-4 py-3 rounded-xl transition-all duration-200 group ${currentPage === Page.DASHBOARD
-                ? 'bg-primary-light dark:bg-primary/10 text-primary font-semibold shadow-sm'
-                : 'text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-white'
-                }`}
-            >
-              <span className={`material-symbols-outlined transition-transform group-hover:scale-110 ${currentPage === Page.DASHBOARD ? 'fill' : ''}`}>dashboard</span>
-              <span className="text-sm">Dashboard</span>
-              {currentPage === Page.DASHBOARD && <div className="absolute right-3 w-1.5 h-1.5 rounded-full bg-primary"></div>}
-            </button>
-          )}
-
-          {hasAccess(Page.TASKS) && (
-            <button
-              onClick={() => setCurrentPage(Page.TASKS)}
-              className={`relative flex w-full items-center gap-3.5 px-4 py-3 rounded-xl transition-all duration-200 group ${currentPage === Page.TASKS || currentPage === Page.CREATE_TASK
-                ? 'bg-primary-light dark:bg-primary/10 text-primary font-semibold shadow-sm'
-                : 'text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-white'
-                }`}
-            >
-              <span className={`material-symbols-outlined transition-transform group-hover:scale-110 ${currentPage === Page.TASKS || currentPage === Page.CREATE_TASK ? 'fill' : ''}`}>checklist</span>
-              <span className="text-sm">Tarefas</span>
-              <span className="ml-auto bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 text-[10px] font-bold px-2 py-0.5 rounded-md group-hover:bg-white dark:group-hover:bg-gray-700">4</span>
-            </button>
-          )}
-
-
-          {(hasAccess(Page.MASTER_DATA) || hasAccess(Page.COMPETITORS) || hasAccess(Page.DRIVE) || hasAccess(Page.URL_SHORTENER)) && (
-            <div className="pt-6 pb-3 px-4">
-              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Gestão</p>
-            </div>
-          )}
-
-          {hasAccess(Page.MASTER_DATA) && (
-            <button
-              onClick={() => setCurrentPage(Page.MASTER_DATA)}
-              className={`relative flex w-full items-center gap-3.5 px-4 py-3 rounded-xl transition-all duration-200 group ${currentPage === Page.MASTER_DATA
-                ? 'bg-primary-light dark:bg-primary/10 text-primary font-semibold shadow-sm'
-                : 'text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-white'
-                }`}
-            >
-              <span className={`material-symbols-outlined transition-transform group-hover:scale-110 ${currentPage === Page.MASTER_DATA ? 'fill' : ''}`}>inventory_2</span>
-              <span className="text-sm">Master Data</span>
-            </button>
-          )}
-
           {hasAccess(Page.COMPETITORS) && (
             <button
               onClick={() => setCurrentPage(Page.COMPETITORS)}
@@ -206,32 +160,49 @@ const App: React.FC = () => {
             >
               <span className={`material-symbols-outlined transition-transform group-hover:scale-110 ${currentPage === Page.COMPETITORS ? 'fill' : ''}`}>price_check</span>
               <span className="text-sm">Comparativo</span>
+              {currentPage === Page.COMPETITORS && <div className="absolute right-3 w-1.5 h-1.5 rounded-full bg-primary"></div>}
             </button>
           )}
 
-          {hasAccess(Page.DRIVE) && (
+          {hasAccess(Page.MARKET_LOGS) && (
             <button
-              onClick={() => setCurrentPage(Page.DRIVE)}
-              className={`relative flex w-full items-center gap-3.5 px-4 py-3 rounded-xl transition-all duration-200 group ${currentPage === Page.DRIVE
+              onClick={() => setCurrentPage(Page.MARKET_LOGS)}
+              className={`relative flex w-full items-center gap-3.5 px-4 py-3 rounded-xl transition-all duration-200 group ${currentPage === Page.MARKET_LOGS
                 ? 'bg-primary-light dark:bg-primary/10 text-primary font-semibold shadow-sm'
                 : 'text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-white'
                 }`}
             >
-              <span className={`material-symbols-outlined transition-transform group-hover:scale-110 ${currentPage === Page.DRIVE ? 'fill' : ''}`}>folder_shared</span>
-              <span className="text-sm">Drive de Arquivos</span>
+              <span className={`material-symbols-outlined transition-transform group-hover:scale-110 ${currentPage === Page.MARKET_LOGS ? 'fill' : ''}`}>history</span>
+              <span className="text-sm">Logs</span>
+              {currentPage === Page.MARKET_LOGS && <div className="absolute right-3 w-1.5 h-1.5 rounded-full bg-primary"></div>}
             </button>
           )}
 
-          {hasAccess(Page.URL_SHORTENER) && (
+          {hasAccess(Page.MARKET_REPORTS) && (
             <button
-              onClick={() => setCurrentPage(Page.URL_SHORTENER)}
-              className={`relative flex w-full items-center gap-3.5 px-4 py-3 rounded-xl transition-all duration-200 group ${currentPage === Page.URL_SHORTENER
+              onClick={() => setCurrentPage(Page.MARKET_REPORTS)}
+              className={`relative flex w-full items-center gap-3.5 px-4 py-3 rounded-xl transition-all duration-200 group ${currentPage === Page.MARKET_REPORTS
                 ? 'bg-primary-light dark:bg-primary/10 text-primary font-semibold shadow-sm'
                 : 'text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-white'
                 }`}
             >
-              <span className={`material-symbols-outlined transition-transform group-hover:scale-110 ${currentPage === Page.URL_SHORTENER ? 'fill' : ''}`}>link</span>
-              <span className="text-sm">Encurtador de URL</span>
+              <span className={`material-symbols-outlined transition-transform group-hover:scale-110 ${currentPage === Page.MARKET_REPORTS ? 'fill' : ''}`}>analytics</span>
+              <span className="text-sm">Relatórios</span>
+              {currentPage === Page.MARKET_REPORTS && <div className="absolute right-3 w-1.5 h-1.5 rounded-full bg-primary"></div>}
+            </button>
+          )}
+
+          {hasAccess(Page.MARKET_CONFIG) && (
+            <button
+              onClick={() => setCurrentPage(Page.MARKET_CONFIG)}
+              className={`relative flex w-full items-center gap-3.5 px-4 py-3 rounded-xl transition-all duration-200 group ${currentPage === Page.MARKET_CONFIG
+                ? 'bg-primary-light dark:bg-primary/10 text-primary font-semibold shadow-sm'
+                : 'text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-white'
+                }`}
+            >
+              <span className={`material-symbols-outlined transition-transform group-hover:scale-110 ${currentPage === Page.MARKET_CONFIG ? 'fill' : ''}`}>tune</span>
+              <span className="text-sm">Configurações de Lojas</span>
+              {currentPage === Page.MARKET_CONFIG && <div className="absolute right-3 w-1.5 h-1.5 rounded-full bg-primary"></div>}
             </button>
           )}
 
@@ -300,6 +271,39 @@ const App: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-6 w-full justify-end">
+            {workspaces.length > 1 && (
+              <div className="relative mr-2">
+                <button
+                  type="button"
+                  onClick={() => setIsWorkspaceDropdownOpen((v) => !v)}
+                  className="flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200 text-sm font-medium hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
+                >
+                  <span className="material-symbols-outlined text-[18px]">business</span>
+                  <span>{currentWorkspace?.name ?? 'Workspace'}</span>
+                  <span className="material-symbols-outlined text-[16px]">expand_more</span>
+                </button>
+                {isWorkspaceDropdownOpen && (
+                  <>
+                    <div className="fixed inset-0 z-10" onClick={() => setIsWorkspaceDropdownOpen(false)} aria-hidden />
+                    <div className="absolute right-0 top-full mt-1 py-1 w-48 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-lg z-20">
+                      {workspaces.map((w) => (
+                        <button
+                          key={w.id}
+                          type="button"
+                          onClick={() => {
+                            setCurrentWorkspace(w);
+                            setIsWorkspaceDropdownOpen(false);
+                          }}
+                          className={`w-full text-left px-4 py-2.5 text-sm font-medium rounded-lg transition-colors ${w.id === currentWorkspace?.id ? 'bg-primary/10 text-primary' : 'text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700'}`}
+                        >
+                          {w.name}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
             <div className="flex items-center gap-3 mr-4 pr-4 border-r border-gray-100 dark:border-gray-800">
               <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest ${currentUser.role === Role.SUPER_ADMIN ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400'
                 }`}>
@@ -308,13 +312,6 @@ const App: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-4">
-              <button className="relative size-10 flex items-center justify-center rounded-full text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-white transition-colors">
-                <span className="material-symbols-outlined text-[22px]">notifications</span>
-                <span className="absolute top-2.5 right-2.5 size-2 bg-primary rounded-full border-2 border-white dark:border-gray-900"></span>
-              </button>
-
-              <div className="h-8 w-px bg-gray-200/60 dark:bg-gray-700/60"></div>
-
               <div className="flex items-center gap-3 cursor-pointer pl-1 hover:opacity-80 transition-opacity">
                 <div className="bg-gradient-to-br from-gray-800 to-gray-600 rounded-full size-10 flex items-center justify-center text-white font-bold border-2 border-white dark:border-gray-800 shadow-sm">
                   {currentUser.name.charAt(0)}
@@ -338,28 +335,16 @@ const App: React.FC = () => {
                 </div>
                 <h2 className="text-2xl font-black text-gray-900 dark:text-white">Acesso Restrito</h2>
                 <p className="text-gray-500 dark:text-gray-400 max-w-sm mt-2">Você não possui permissões para visualizar esta página. Entre em contato com o Super Admin se acredita que isto é um erro.</p>
-                <button onClick={() => setCurrentPage(Page.DASHBOARD)} className="mt-8 px-6 py-3 bg-primary text-white rounded-xl font-bold shadow-lg hover:bg-primary-hover transition-all">
-                  Voltar ao Dashboard
+                <button onClick={() => setCurrentPage(Page.COMPETITORS)} className="mt-8 px-6 py-3 bg-primary text-white rounded-xl font-bold shadow-lg hover:bg-primary-hover transition-all">
+                  Voltar ao Início
                 </button>
               </div>
             ) : (
               <>
-                {currentPage === Page.DASHBOARD && <Dashboard tasks={tasks} />}
-                {currentPage === Page.TASKS && (
-                  <Tasks
-                    tasks={tasks}
-                    onUpdateTasks={handleUpdateTasks}
-                    onNavigateCreate={() => setCurrentPage(Page.CREATE_TASK)}
-                  />
-                )}
-                {currentPage === Page.CREATE_TASK && (
-                  <CreateTask
-                    onSave={handleAddTask}
-                    onCancel={() => setCurrentPage(Page.TASKS)}
-                  />
-                )}
-                {currentPage === Page.MASTER_DATA && <MasterData />}
-                {currentPage === Page.COMPETITORS && <Competitors />}
+                {currentPage === Page.COMPETITORS && <Competitors activeView="table" />}
+                {currentPage === Page.MARKET_LOGS && <Competitors activeView="logs" />}
+                {currentPage === Page.MARKET_REPORTS && <Competitors activeView="reports" />}
+                {currentPage === Page.MARKET_CONFIG && <Competitors activeView="settings" />}
                 {currentPage === Page.USERS && <Users />}
                 {currentPage === Page.SETTINGS && (
                   <Settings
@@ -368,8 +353,6 @@ const App: React.FC = () => {
                     setPermissions={setPermissions}
                   />
                 )}
-                {currentPage === Page.DRIVE && <Drive />}
-                {currentPage === Page.URL_SHORTENER && <URLShortener />}
               </>
             )}
           </div>

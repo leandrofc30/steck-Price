@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import path from 'path';
 import dotenv from 'dotenv';
 import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand, ListObjectVersionsCommand, DeleteObjectsCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -7,6 +8,8 @@ import { z } from 'zod';
 import { createClient } from '@supabase/supabase-js';
 import cron from 'node-cron';
 
+// Carrega .env do diretório server/ (funciona rodando de server/ ou da raiz do projeto)
+dotenv.config({ path: path.resolve(__dirname, '../.env') });
 dotenv.config();
 
 const app = express();
@@ -18,11 +21,27 @@ const supabase = createClient(
     process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || ''
 );
 
-// Middleware
+// Middleware CORS: localhost + IP da rede (ex.: 192.168.x.x:3001) para acesso pelo celular/outro PC
+const allowedOrigins = [
+    'http://localhost:3000',
+    'http://localhost:3001',
+    'http://localhost:3002',
+    'http://localhost:5173',
+    'http://localhost:5174',
+    'http://127.0.0.1:3000',
+    'http://127.0.0.1:3001',
+    'http://127.0.0.1:3002',
+];
 app.use(cors({
-    origin: ['http://localhost:3000', 'http://localhost:5173'], // Allow Vite dev server
-    methods: ['GET', 'POST', 'DELETE'],
-    allowedHeaders: ['Content-Type']
+    origin: (origin, cb) => {
+        if (!origin) return cb(null, true); // same-origin ou ferramentas
+        if (allowedOrigins.includes(origin)) return cb(null, true);
+        // Permite IPs da rede local (ex.: http://192.168.86.27:3001)
+        if (/^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3})(:\d+)?\/?$/.test(origin)) return cb(null, true);
+        cb(null, true); // em dev aceita qualquer; em produção convém restringir
+    },
+    methods: ['GET', 'POST', 'DELETE', 'PUT'],
+    allowedHeaders: ['Content-Type', 'Authorization']
 }));
 app.use(express.json());
 
@@ -52,6 +71,8 @@ const UploadUrlSchema = z.object({
     size: z.number().max(200 * 1024 * 1024), // 200MB limit
     userId: z.string().optional(),
     category: z.string().optional(),
+    /** Path completo no B2 (ex: Tarefas/task-abc123-titulo/1234567890-foto.png). Quando enviado, é usado como key. */
+    customPath: z.string().min(1).optional(),
 });
 
 // Health check
@@ -59,44 +80,62 @@ app.get('/api/health', (req, res) => {
     res.json({ status: 'ok' });
 });
 
-// Endpoint to list files (Proxy for Supabase with Signed URLs included)
+// Endpoint to list files (Proxy for Supabase with Signed URLs included). ?workspace_id=uuid filtra por workspace.
 app.get('/api/files', async (req, res) => {
     try {
-        // Query: Mostra APENAS a versão líder (is_latest) 
-        // ou arquivos aprovados (para garantir que não sumam)
+        const workspaceId = req.query.workspace_id as string | undefined;
         const { data: files, error } = await supabase
             .from('drive_files')
             .select('*')
             .or('is_latest.eq.true,approval_status.eq.approved')
             .order('created_at', { ascending: false });
 
-        if (error) throw error;
-
-        console.log('--- Drive Scan ---');
-        files?.forEach(f => {
-            console.log(`- File: ${f.name} | Ver: ${f.version_number} | Cat: ${f.category} | Latest: ${f.is_latest} | Status: ${f.approval_status}`);
-        });
-        console.log(`Total: ${files?.length || 0} files found.`);
-
-        // Generate signed URLs
-        const filesWithUrls = await Promise.all((files || []).map(async (file) => {
-            if (file.storage_path) {
-                const command = new GetObjectCommand({
-                    Bucket: process.env.B2_BUCKET,
-                    Key: file.storage_path,
-                });
-                const signedUrl = await getSignedUrl(s3Client, command, { expiresIn: 3600 });
-                return { ...file, url: signedUrl, thumbnail: file.type === 'image' ? signedUrl : file.thumbnail };
+        if (error) {
+            // Se falhar por coluna workspace_id (RLS/schema), tenta sem filtro
+            if (error.message?.includes('workspace_id') || (error as any).code === '42703') {
+                const fallback = await supabase
+                    .from('drive_files')
+                    .select('*')
+                    .or('is_latest.eq.true,approval_status.eq.approved')
+                    .order('created_at', { ascending: false });
+                if (fallback.error) throw fallback.error;
+                const list = workspaceId && fallback.data
+                    ? fallback.data.filter((f: any) => !f.workspace_id || f.workspace_id === workspaceId)
+                    : (fallback.data || []);
+                return await buildFilesResponse(res, list);
             }
-            return file;
-        }));
+            throw error;
+        }
 
-        res.json(filesWithUrls);
+        const list = workspaceId && files
+            ? files.filter((f: any) => !f.workspace_id || f.workspace_id === workspaceId)
+            : (files || []);
+        await buildFilesResponse(res, list);
     } catch (error) {
         console.error('Error fetching files:', error);
         res.status(500).json({ error: 'Failed to fetch files' });
     }
 });
+
+async function buildFilesResponse(res: express.Response, files: any[]) {
+    console.log('--- Drive Scan ---');
+    files?.forEach((f: any) => {
+        console.log(`- File: ${f.name} | Ver: ${f.version_number} | Cat: ${f.category} | Latest: ${f.is_latest} | Status: ${f.approval_status}`);
+    });
+    console.log(`Total: ${files?.length || 0} files found.`);
+    const filesWithUrls = await Promise.all((files || []).map(async (file: any) => {
+        if (file.storage_path) {
+            const command = new GetObjectCommand({
+                Bucket: process.env.B2_BUCKET,
+                Key: file.storage_path,
+            });
+            const signedUrl = await getSignedUrl(s3Client, command, { expiresIn: 3600 });
+            return { ...file, url: signedUrl, thumbnail: file.type === 'image' ? signedUrl : file.thumbnail };
+        }
+        return file;
+    }));
+    res.json(filesWithUrls);
+}
 
 // Endpoint to fetch history with signed URLs
 app.get('/api/files/history', async (req, res) => {
@@ -135,31 +174,43 @@ app.get('/api/files/history', async (req, res) => {
 app.post('/api/upload-url', async (req, res) => {
     try {
         const validatedData = UploadUrlSchema.parse(req.body);
-        const { fileName, contentType, userId, category } = validatedData;
+        const { fileName, contentType, userId, category, customPath } = validatedData;
 
-        // Sanitize fileName
-        const cleanFileName = fileName.replace(/[^a-zA-Z0-9.-]/g, '_');
-        const timestamp = Date.now();
-        const version = req.body.version ? `-v${req.body.version}` : '';
+        // Anexos de tarefas (customPath): limite 10MB e tipos de imagem/PDF etc.
+        const TASK_ATTACHMENT_MAX = 10 * 1024 * 1024; // 10MB
+        if (customPath && validatedData.size > TASK_ATTACHMENT_MAX) {
+            return res.status(400).json({
+                error: 'Arquivo muito grande',
+                message: `Anexos de tarefas: máximo ${TASK_ATTACHMENT_MAX / 1024 / 1024}MB`,
+            });
+        }
 
-        // Path: uploads/{category}/{timestamp}${version}-${cleanFileName}
-        const pathPrefix = category ? `${category.replace(/\s+/g, '_')}/` : 'uploads/';
-        const userPrefix = userId ? `${userId}/` : '';
-        const key = `${pathPrefix}${userPrefix}${timestamp}${version}-${cleanFileName}`;
+        // Se customPath foi enviado (ex: anexos de tarefas), usa como key no B2: Tarefas/task-xxx/arquivo
+        const key = customPath
+            ? customPath.replace(/\/+/g, '/').replace(/^\//, '')
+            : (() => {
+                const cleanFileName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
+                const timestamp = Date.now();
+                const version = req.body.version ? `-v${req.body.version}` : '';
+                const pathPrefix = category ? `${category.replace(/\s+/g, '_')}/` : 'uploads/';
+                const userPrefix = userId ? `${userId}/` : '';
+                return `${pathPrefix}${userPrefix}${timestamp}${version}-${cleanFileName}`;
+            })();
+
+        // Usar o content-type real do arquivo para a assinatura
+        const realContentType = contentType || 'application/octet-stream';
 
         const command = new PutObjectCommand({
             Bucket: process.env.B2_BUCKET,
             Key: key,
-            ContentType: 'application/octet-stream', // Fixed type for consistency
+            ContentType: realContentType,
         });
 
-        // SIGNING: Sign host AND content-type to avoid 403 Forbidden
         const signedUrl = await getSignedUrl(s3Client, command, {
             expiresIn: 300,
-            signableHeaders: new Set(['host', 'content-type'])
         });
 
-        console.log(`[SignedURL] Full URL: ${signedUrl}`);
+        console.log(`[SignedURL] Key: ${key} | Type: ${realContentType}`);
 
         // Construct correct Public URL for Path-style
         const bucket = process.env.B2_BUCKET || '';
@@ -168,7 +219,8 @@ app.post('/api/upload-url', async (req, res) => {
         res.json({
             signedUrl,
             key,
-            publicUrl
+            publicUrl,
+            contentType: realContentType, // Retorna para o frontend usar no PUT
         });
     } catch (error: any) {
         if (error instanceof z.ZodError) {

@@ -4,6 +4,9 @@ export enum Page {
   TASKS = 'TASKS',
   MASTER_DATA = 'MASTER_DATA',
   COMPETITORS = 'COMPETITORS',
+  MARKET_LOGS = 'MARKET_LOGS',
+  MARKET_REPORTS = 'MARKET_REPORTS',
+  MARKET_CONFIG = 'MARKET_CONFIG',
   USERS = 'USERS',
   SETTINGS = 'SETTINGS',
   CREATE_TASK = 'CREATE_TASK',
@@ -87,4 +90,35 @@ export interface FileItem {
   feedback?: string;
   approved_at?: string;
   scheduled_deletion_date?: string;
+}
+
+// Workspaces (multi-tenant: Steck, Schneider, etc.)
+export type WorkspaceRole = 'admin' | 'member' | 'viewer';
+
+export interface Workspace {
+  id: string;
+  name: string;
+  slug: string;
+  settings: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Department {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkspaceMember {
+  id: string;
+  workspace_id: string;
+  user_id: string;
+  role: WorkspaceRole;
+  department_ids: string[];
+  created_at: string;
+  updated_at: string;
 }

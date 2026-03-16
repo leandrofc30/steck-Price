@@ -4,7 +4,11 @@ import { Product } from '../types';
 import { utils, writeFile } from 'xlsx';
 import { supabase } from '../services/supabase';
 
-const Competitors: React.FC = () => {
+interface CompetitorsProps {
+  activeView: 'table' | 'logs' | 'reports' | 'settings';
+}
+
+const Competitors: React.FC<CompetitorsProps> = ({ activeView }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [searchResult, setSearchResult] = useState<Product | null>(null);
@@ -23,7 +27,10 @@ const Competitors: React.FC = () => {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [isTableLoading, setIsTableLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'table' | 'logs' | 'reports' | 'settings'>('table');
+  
+  // activeTab is now derived from activeView prop
+  const activeTab = activeView;
+  
   const [logs, setLogs] = useState<any[]>([]);
   const [reports, setReports] = useState<any[]>([]);
   const [configs, setConfigs] = useState<any[]>([]);
@@ -260,23 +267,25 @@ const Competitors: React.FC = () => {
   const handleSync = async () => {
     if (isSyncing) return;
     setIsSyncing(true);
-    setSyncStatus('Iniciando sincronização...');
+    setSyncStatus('Iniciando sincronização com a Loja Steck...');
+    
+    // Sincroniza catálogo da Steck
     await syncSteckCatalog((msg) => setSyncStatus(msg));
+    
+    setSyncStatus('Catálogo atualizado. Iniciando comparação de preços...');
+    
+    // Após atualizar o catálogo, roda a comparação com concorrentes
+    await comparePrices((msg) => setSyncStatus(msg));
+    
     setIsSyncing(false);
     setTimeout(() => setSyncStatus(''), 5000);
     loadStoredProducts();
     loadMarketStats();
   };
 
+  // Deprecated: Merged into handleSync
   const handleCompare = async () => {
-    if (isSyncing) return;
-    setIsSyncing(true);
-    setSyncStatus('Iniciando comparação de preços...');
-    await comparePrices((msg) => setSyncStatus(msg));
-    setIsSyncing(false);
-    setTimeout(() => setSyncStatus(''), 5000);
-    loadStoredProducts();
-    loadMarketStats();
+    await handleSync();
   };
 
   const handleSyncSingle = async (sku: string, sellerName: string) => {
@@ -416,16 +425,13 @@ const Competitors: React.FC = () => {
         </div>
         <div className="flex items-center gap-3">
           <div className="flex bg-gray-900 p-1.5 rounded-2xl border border-gray-800 shadow-sm">
-            <button onClick={handleSync} disabled={isSyncing} className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold hover:bg-gray-800">
-              <span className={`material-symbols-outlined text-[20px] ${isSyncing ? 'animate-spin' : ''}`}>sync</span> Catálogo
-            </button>
-            <div className="w-px h-6 bg-gray-800 my-auto mx-1"></div>
-            <button onClick={handleCompare} disabled={isSyncing} className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold hover:bg-gray-800">
-              <span className={`material-symbols-outlined text-[20px] ${isSyncing ? 'animate-spin' : ''}`}>price_check</span> Preços
+            <button onClick={handleSync} disabled={isSyncing} className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold bg-primary text-white hover:bg-primary-hover shadow-lg transition-all">
+              <span className={`material-symbols-outlined text-[20px] ${isSyncing ? 'animate-spin' : ''}`}>sync</span> 
+              {isSyncing ? 'Sincronizando...' : 'Atualizar Catálogo & Preços'}
             </button>
           </div>
-          <button onClick={handleExport} className="flex items-center gap-2 px-5 py-3 bg-primary text-white rounded-2xl text-sm font-bold hover:bg-primary-hover shadow-lg shadow-primary/25">
-            Exportar
+          <button onClick={handleExport} className="flex items-center gap-2 px-5 py-3 bg-gray-800 text-white rounded-2xl text-sm font-bold hover:bg-gray-700 border border-gray-700">
+            <span className="material-symbols-outlined text-[20px]">download</span> Exportar
           </button>
         </div>
       </div>
@@ -466,18 +472,68 @@ const Competitors: React.FC = () => {
           </button>
         </form>
         {searchResult && (
-          <div className="mt-6 p-6 bg-gray-800 rounded-xl border border-gray-700 text-white flex gap-6">
-            <div className="size-24 rounded-lg bg-gray-900 flex items-center justify-center border border-gray-700">
-              {searchResult.image ? <img src={searchResult.image} alt={searchResult.name} className="w-full h-full object-contain" /> : <span className="material-symbols-outlined text-3xl">inventory_2</span>}
-            </div>
-            <div className="flex-1">
-              <h3 className="text-xl font-black">{searchResult.name}</h3>
-              <p className="text-sm text-gray-500 uppercase font-bold">SKU: {searchResult.sku}</p>
-              <div className="mt-4 flex gap-4">
-                <div className="bg-red-900/10 p-3 rounded-xl border border-red-900/30">
-                  <p className="text-[10px] font-bold text-gray-500 uppercase">Preço Steck</p>
-                  <p className="text-xl font-black text-red-500">{new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(searchResult.price)}</p>
+          <div className="mt-6 bg-gray-800 rounded-xl border border-gray-700 text-white overflow-hidden animate-in fade-in slide-in-from-top-4">
+            {/* Header do Produto */}
+            <div className="p-6 flex gap-6 border-b border-gray-700">
+              <div className="size-24 rounded-lg bg-gray-900 flex items-center justify-center border border-gray-700 p-2">
+                {searchResult.image ? <img src={searchResult.image} alt={searchResult.name} className="max-w-full max-h-full object-contain" /> : <span className="material-symbols-outlined text-3xl">inventory_2</span>}
+              </div>
+              <div className="flex-1">
+                <h3 className="text-xl font-black">{searchResult.name}</h3>
+                <div className="flex items-center gap-3 mt-1">
+                   <p className="text-sm text-gray-500 uppercase font-bold bg-gray-900 px-2 py-0.5 rounded">SKU: {searchResult.sku}</p>
+                   <p className="text-sm text-gray-500 uppercase font-bold bg-gray-900 px-2 py-0.5 rounded">Categoria: {searchResult.category}</p>
                 </div>
+              </div>
+            </div>
+
+            {/* Tabela Comparativa */}
+            <div className="grid grid-cols-4 divide-x divide-gray-700 bg-gray-800/50">
+              {/* Coluna Steck */}
+              <div className="p-4 flex flex-col items-center justify-center bg-red-500/5">
+                <p className="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1">Steck</p>
+                <p className="text-2xl font-black text-red-500">{new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(searchResult.price)}</p>
+                <p className="text-[10px] text-gray-600 font-bold mt-1 uppercase">Preço Base</p>
+              </div>
+
+              {/* Coluna Andra */}
+              <div className="p-4 flex flex-col items-center justify-center">
+                <p className="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1">Andra</p>
+                {searchResult.price_andra ? (
+                  <>
+                    <p className="text-xl font-bold text-white">{new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(searchResult.price_andra)}</p>
+                    <div className={`text-[10px] font-bold px-1.5 py-0.5 rounded mt-1 ${
+                      searchResult.price_andra > searchResult.price ? 'bg-green-500/20 text-green-500' : 'bg-red-500/20 text-red-500'
+                    }`}>
+                      {((searchResult.price_andra - searchResult.price) / searchResult.price * 100).toFixed(1)}%
+                    </div>
+                  </>
+                ) : (
+                  <span className="text-gray-600 text-xs font-medium">N/A</span>
+                )}
+              </div>
+
+              {/* Coluna Santil */}
+              <div className="p-4 flex flex-col items-center justify-center">
+                <p className="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1">Santil</p>
+                {searchResult.price_santil ? (
+                  <>
+                    <p className="text-xl font-bold text-white">{new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(searchResult.price_santil)}</p>
+                    <div className={`text-[10px] font-bold px-1.5 py-0.5 rounded mt-1 ${
+                      searchResult.price_santil > searchResult.price ? 'bg-green-500/20 text-green-500' : 'bg-red-500/20 text-red-500'
+                    }`}>
+                      {((searchResult.price_santil - searchResult.price) / searchResult.price * 100).toFixed(1)}%
+                    </div>
+                  </>
+                ) : (
+                  <span className="text-gray-600 text-xs font-medium">N/A</span>
+                )}
+              </div>
+
+               {/* Coluna Advisor (Exemplo) */}
+               <div className="p-4 flex flex-col items-center justify-center">
+                <p className="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1">Advisor</p>
+                <span className="text-gray-600 text-xs font-medium">N/A</span>
               </div>
             </div>
           </div>
@@ -485,21 +541,19 @@ const Competitors: React.FC = () => {
       </div>
 
       <div className="bg-gray-900 rounded-2xl border border-gray-800 overflow-hidden shadow-2xl">
-        <div className="flex border-b border-gray-800 bg-gray-900/50 p-1">
-          {['table', 'logs', 'reports', 'settings'].map((tab) => (
-            <button
-              key={tab}
-              onClick={() => setActiveTab(tab as any)}
-              className={`flex-1 py-3 px-4 rounded-xl text-xs font-black uppercase transition-all tracking-wider ${activeTab === tab ? 'bg-primary text-white shadow-lg' : 'text-gray-500 hover:text-gray-300'}`}
-            >
-              {tab === 'table' ? 'Comparativo' : tab === 'logs' ? 'Logs' : tab === 'reports' ? 'Relatórios' : 'Configurações'}
-            </button>
-          ))}
-        </div>
-
+        {/* Removed internal tab navigation as it is now in the sidebar */}
+        
         {activeTab === 'table' ? (
           <div className="overflow-x-auto">
-            {renderPagination()}
+            <div className="flex items-center justify-between p-4 border-b border-gray-800">
+              <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                <span className="material-symbols-outlined text-primary">price_check</span>
+                Comparativo de Preços
+              </h2>
+              <div className="flex gap-2">
+                {renderPagination()}
+              </div>
+            </div>
             <table className="w-full text-left">
               <thead>
                 <tr className="bg-gray-900 border-b border-gray-800">

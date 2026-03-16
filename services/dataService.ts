@@ -117,24 +117,29 @@ export const mockFiles: FileItem[] = [
 
 export const defaultPermissions: Record<string, Record<Page, boolean>> = {
   [Role.ADMIN]: {
-    [Page.DASHBOARD]: true, [Page.TASKS]: true, [Page.CREATE_TASK]: true, [Page.MASTER_DATA]: true,
-    [Page.COMPETITORS]: true, [Page.DRIVE]: true, [Page.USERS]: true, [Page.SETTINGS]: true, [Page.LOGIN]: false,
-    [Page.URL_SHORTENER]: true
+    [Page.COMPETITORS]: true, [Page.MARKET_LOGS]: true, [Page.MARKET_REPORTS]: true, [Page.MARKET_CONFIG]: true,
+    [Page.USERS]: true, [Page.SETTINGS]: true, [Page.LOGIN]: false,
+    // Legacy pages disabled
+    [Page.DASHBOARD]: false, [Page.TASKS]: false, [Page.CREATE_TASK]: false, [Page.MASTER_DATA]: false,
+    [Page.DRIVE]: false, [Page.URL_SHORTENER]: false
   },
   [Role.GESTOR]: {
-    [Page.DASHBOARD]: true, [Page.TASKS]: true, [Page.CREATE_TASK]: true, [Page.MASTER_DATA]: true,
-    [Page.COMPETITORS]: true, [Page.DRIVE]: true, [Page.USERS]: false, [Page.SETTINGS]: true, [Page.LOGIN]: false,
-    [Page.URL_SHORTENER]: true
+    [Page.COMPETITORS]: true, [Page.MARKET_LOGS]: true, [Page.MARKET_REPORTS]: true, [Page.MARKET_CONFIG]: true,
+    [Page.USERS]: false, [Page.SETTINGS]: true, [Page.LOGIN]: false,
+    [Page.DASHBOARD]: false, [Page.TASKS]: false, [Page.CREATE_TASK]: false, [Page.MASTER_DATA]: false,
+    [Page.DRIVE]: false, [Page.URL_SHORTENER]: false
   },
   [Role.MEMBRO]: {
-    [Page.DASHBOARD]: true, [Page.TASKS]: true, [Page.CREATE_TASK]: true, [Page.MASTER_DATA]: false,
-    [Page.COMPETITORS]: false, [Page.DRIVE]: true, [Page.USERS]: false, [Page.SETTINGS]: false, [Page.LOGIN]: false,
-    [Page.URL_SHORTENER]: false
+    [Page.COMPETITORS]: true, [Page.MARKET_LOGS]: true, [Page.MARKET_REPORTS]: true, [Page.MARKET_CONFIG]: true,
+    [Page.USERS]: false, [Page.SETTINGS]: true, [Page.LOGIN]: false,
+    [Page.DASHBOARD]: false, [Page.TASKS]: false, [Page.CREATE_TASK]: false, [Page.MASTER_DATA]: false,
+    [Page.DRIVE]: false, [Page.URL_SHORTENER]: false
   },
   [Role.PARCEIRO]: {
-    [Page.DASHBOARD]: false, [Page.TASKS]: true, [Page.CREATE_TASK]: false, [Page.MASTER_DATA]: false,
-    [Page.COMPETITORS]: false, [Page.DRIVE]: true, [Page.USERS]: false, [Page.SETTINGS]: false, [Page.LOGIN]: false,
-    [Page.URL_SHORTENER]: false
+    [Page.COMPETITORS]: true, [Page.MARKET_LOGS]: false, [Page.MARKET_REPORTS]: false, [Page.MARKET_CONFIG]: false,
+    [Page.USERS]: false, [Page.SETTINGS]: false, [Page.LOGIN]: false,
+    [Page.DASHBOARD]: false, [Page.TASKS]: false, [Page.CREATE_TASK]: false, [Page.MASTER_DATA]: false,
+    [Page.DRIVE]: false, [Page.URL_SHORTENER]: false
   }
 };
 
@@ -190,93 +195,101 @@ export const fetchSteckProduct = async (sku: string): Promise<Product | null> =>
 
 export const syncSteckCatalog = async (onProgress: (message: string) => void): Promise<void> => {
   let from = 0;
-  const toStep = 49;
+  const toStep = 49; // VTEX Search API default limit is 50 (0-49)
   let hasMore = true;
+  let totalProcessed = 0;
+
+  onProgress('Iniciando sincronização com a Loja Steck...');
 
   while (hasMore) {
     const to = from + toStep;
     onProgress(`Buscando produtos ${from + 1} a ${to + 1}...`);
 
     try {
-      // Use the proxy path configured in vite.config.ts
-      const response = await fetch(`/api/steck/api/catalog_system/pub/products/search?_from=${from}&_to=${to}`);
-
+      // VTEX Search API Public Endpoint (via Proxy to avoid CORS)
+      // _from and _to are used for pagination
+      // fq=C: -> We are not filtering by category, getting everything
+      // O=OrderByReleaseDateDESC -> Just an ordering
+      // IMPORTANT: We use /api/steck/ which is configured in vite.config.ts as a proxy to https://loja.steck.com.br
+      const response = await fetch(`/api/steck/api/catalog_system/pub/products/search?_from=${from}&_to=${to}&O=OrderByReleaseDateDESC`);
+      
       if (!response.ok) {
-        throw new Error(`Erro API: ${response.status}`);
+        throw new Error(`Erro na API VTEX: ${response.statusText} (${response.status})`);
       }
 
       const products = await response.json();
 
-      if (!products || !Array.isArray(products) || products.length === 0) {
+      if (!products || products.length === 0) {
         hasMore = false;
+        onProgress('Nenhum produto encontrado nesta página. Finalizando.');
         break;
       }
 
-      onProgress(`Processando ${products.length} produtos...`);
-
       const upsertData: any[] = [];
 
-      products.forEach((product: any) => {
-        if (!product.items) return;
-
-        product.items.forEach((item: any) => {
-          // Iterate ALL sellers
-          if (item.sellers) {
-            item.sellers.forEach((seller: any) => {
-              const price = seller.commertialOffer?.Price || 0;
-              // Skip if no price or invalid
-              if (price <= 0) return;
-
-              const image = item.images?.[0]?.imageUrl || '';
-              const sellerName = seller.sellerName || 'Steck';
-
-              // Clean category (VTEX returns /Cat/Sub/...)
-              let category = 'Geral';
-              if (product.categories && product.categories.length > 0) {
-                const catParts = product.categories[0].split('/').filter((c: string) => c);
-                category = catParts[catParts.length - 1] || 'Geral';
-              }
-
-              upsertData.push({
-                sku: item.itemId, // Using VTEX Item ID as Unique Identifier
-                name: product.productName,
-                description: product.description || '',
-                price: price,
-                image_url: image,
-                url: product.link,
-                category: category,
-                seller_name: sellerName,
-                updated_at: new Date().toISOString()
-              });
+      products.forEach((p: any) => {
+        // Extract SKU info
+        // VTEX products can have multiple items (SKUs). We'll take the first available one or iterate.
+        // For simplicity and matching "One Product = One SKU" model, we iterate items.
+        
+        p.items.forEach((item: any) => {
+          const sku = item.referenceId?.[0]?.Value; // RefId is usually the SKU code we use (e.g. S30005)
+          
+          if (sku) {
+            // Find price
+            const seller = item.sellers?.find((s: any) => s.sellerId === "1"); // 1 is usually the main seller (Steck)
+            const price = seller?.commertialOffer?.Price || 0;
+            const available = seller?.commertialOffer?.AvailableQuantity > 0;
+            const imageUrl = item.images?.[0]?.imageUrl;
+            const category = p.categories?.[0]?.replace(/\//g, '').trim() || 'Geral';
+            
+            upsertData.push({
+              sku: sku,
+              name: item.name || p.productName,
+              price: price,
+              category: category,
+              status: available ? 'Ativo' : 'Indisponível',
+              image_url: imageUrl,
+              url: p.link,
+              seller_name: 'Steck',
+              updated_at: new Date().toISOString()
             });
           }
         });
       });
 
       if (upsertData.length > 0) {
-        // Perform upsert on constraints (sku, seller_name) logic handled by Supabase if PK is set correctly
-        const { error } = await supabase.from('steck_products').upsert(upsertData, { onConflict: 'sku,seller_name' });
+        // Upsert into Supabase
+        // We use 'sku' as the unique key for Steck products
+        const { error } = await supabase
+          .from('steck_products')
+          .upsert(upsertData, { onConflict: 'sku' });
+          
         if (error) {
           console.error('Erro ao salvar no Supabase:', error);
           onProgress(`Erro ao salvar lote: ${error.message}`);
         } else {
-          onProgress(`${upsertData.length} Ofertas salvas/atualizadas.`);
+          totalProcessed += upsertData.length;
+          onProgress(`${totalProcessed} produtos processados até agora...`);
         }
       }
 
       from += toStep + 1;
+      
+      // Safety break to prevent infinite loops during dev (remove for prod if catalog > 5000)
+      if (from > 5000) {
+        hasMore = false;
+        onProgress('Limite de segurança atingido (5000 produtos).');
+      }
 
-      // Safety limit removed to allow full catalog sync
-      // if (from >= 1000) { ... }
-
-    } catch (error) {
+    } catch (error: any) {
       console.error('Erro na sincronização:', error);
-      onProgress('Erro ao conectar com a API da Steck.');
+      onProgress(`Erro na conexão: ${error.message}`);
       hasMore = false;
     }
   }
 
-  onProgress('Sincronização concluída!');
+  onProgress(`Sincronização concluída! Total de ${totalProcessed} produtos atualizados.`);
 };
 
 export const getStoredProducts = async (page: number = 1, limit: number = 50): Promise<any[]> => {
@@ -568,7 +581,7 @@ export const addAndSyncProduct = async (sku: string): Promise<Product | null> =>
     // Save to DB
     const { data: savedData, error: saveError } = await supabase
       .from('steck_products')
-      .upsert(productData, { onConflict: 'sku,seller_name' })
+      .upsert(productData, { onConflict: 'sku' }) // Ensure onConflict is just SKU for now if we want one record per SKU
       .select()
       .single();
 
@@ -584,26 +597,35 @@ export const addAndSyncProduct = async (sku: string): Promise<Product | null> =>
       }, { onConflict: 'sku,site_name' });
     }
 
-    // 2. Immediately trigger price comparison
-    console.log(`[Deep Search] Disparando comparação de preços para ${savedData.sku}...`);
-    await compareSingleProduct(savedData.sku, savedData.seller_name);
+    // 4. Trigger Real-Time Competitor Price Check
+    console.log(`[Deep Search] Buscando preços nos concorrentes para ${item.itemId}...`);
+    // This runs asynchronously to not block the UI response too much, 
+    // but in a real scenario we might want to await it or use a callback/toast.
+    await compareSingleProduct(item.itemId, 'Steck'); 
 
-    // 4. Return the formatted Product object directly
-    return {
-      sku: savedData.sku,
-      name: savedData.name,
-      price: savedData.price,
-      category: savedData.category || 'Geral',
-      status: 'Ativo',
-      image: savedData.image_url,
-      url: savedData.url || '#',
-      price_andra: savedData.price_andra,
-      price_santil: savedData.price_santil,
-      url_andra: `https://www.andra.com.br/buscar?q=${savedData.sku}`,
-      url_santil: `https://www.santil.com.br/catalogsearch/result/?q=${savedData.sku}`
-    };
-  } catch (err) {
-    console.error('[Deep Search] Erro fatal:', err);
+    // Re-fetch product to get updated competitor prices
+    const { data: finalProduct } = await supabase
+      .from('steck_products')
+      .select('*')
+      .eq('sku', item.itemId)
+      .single();
+
+    return finalProduct ? {
+      sku: finalProduct.sku,
+      name: finalProduct.name,
+      price: finalProduct.price,
+      category: finalProduct.category,
+      status: finalProduct.status,
+      image: finalProduct.image_url,
+      url: finalProduct.url,
+      price_andra: finalProduct.price_andra,
+      price_santil: finalProduct.price_santil,
+      url_andra: `https://www.andra.com.br/buscar?q=${finalProduct.sku}`,
+      url_santil: `https://www.santil.com.br/catalogsearch/result/?q=${finalProduct.sku}`
+    } : null;
+
+  } catch (error) {
+    console.error(`[Deep Search] Erro:`, error);
     return null;
   }
 };
